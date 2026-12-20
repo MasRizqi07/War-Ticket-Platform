@@ -1,9 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { Bell, BellOff } from 'lucide-react'
 import { toast } from 'sonner'
-import { Button } from '@/components/ui/button'
 import { apiJson } from '@/lib/client/api'
 
 export function SubscribeButton({ eventId }: { readonly eventId: string }) {
@@ -14,9 +12,11 @@ export function SubscribeButton({ eventId }: { readonly eventId: string }) {
     try {
       await apiJson(`/api/events/${eventId}/subscribe`, subscribed ? { method: 'DELETE' } : { method: 'POST', body: JSON.stringify({ channels: ['EMAIL'] }) })
       setSubscribed((current) => !current)
-      toast.success(subscribed ? 'Subscription dihentikan.' : 'Event berhasil diikuti.')
-    } catch (cause) { toast.error(cause instanceof Error ? cause.message : 'Subscription gagal.') }
+      toast.success(subscribed ? 'Kamu berhenti mengikuti konser ini.' : 'Kamu mengikuti konser ini.')
+    } catch { toast.error('Pilihan belum tersimpan. Pastikan kamu sudah masuk, lalu coba lagi.') }
     finally { setSubmitting(false) }
   }
-  return <Button variant="outline" disabled={submitting} onClick={() => void toggle()}>{subscribed ? <BellOff /> : <Bell />}{subscribed ? 'Berhenti mengikuti' : 'Ikuti event'}</Button>
+  return <button className="text-link disabled:opacity-60" disabled={submitting} onClick={() => void toggle()}>
+    {submitting ? 'Menyimpan…' : subscribed ? 'Berhenti mengikuti' : 'Ikuti konser'}
+  </button>
 }

@@ -1,56 +1,50 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { ArrowDown } from 'lucide-react'
 import { ConcertHero } from '@/components/concerts/concert-hero'
 import { SubscribeButton } from '@/components/concerts/subscribe-button'
-import { EventInfoCard } from '@/components/concerts/event-info-card'
-import { EmptyState } from '@/components/feedback/empty-state'
+import { CatalogNotice } from '@/components/catalog-notice'
 import { TicketTierCard } from '@/components/ticket-tier-card'
-import { Button } from '@/components/ui/button'
 import { getConcertById } from '@/lib/queries/concerts'
-import { formatIDR } from '@/lib/utils/format'
+import { isSupabaseConfigured } from '@/lib/supabase/config'
+import { listing, statuses } from '@/lib/catalog'
 
-interface Props { readonly params: Promise<{ id: string }> }
+interface Props { params: Promise<{ id: string }> }
 
 export async function generateMetadata({ params }: Props) {
-  const concert = await getConcertById((await params).id)
-  if (!concert) return { title: 'Konser Tidak Ditemukan' }
+  const concert = await getConcertById((await params).id).catch(() => undefined)
+  if (!concert) return { title: 'Detail konser | War Ticket' }
   return {
-    title: `${concert.title} — WAR TICKET`,
+    title: concert.title + ' | War Ticket',
     description: concert.description,
     ...(concert.image_url ? { openGraph: { images: [concert.image_url] } } : {}),
   }
 }
 
 export default async function ConcertDetailPage({ params }: Props) {
-  const concert = await getConcertById((await params).id)
-  if (!concert) notFound()
-
-  const tiers = concert.ticket_tiers ?? []
-  const sold = tiers.reduce((total, tier) => total + tier.sold, 0)
-  const capacity = tiers.reduce((total, tier) => total + tier.capacity, 0)
-  const available = tiers.filter((tier) => tier.capacity > tier.sold)
-  const lowestPrice = available.length ? Math.min(...available.map((tier) => tier.price)) : tiers.length ? Math.min(...tiers.map((tier) => tier.price)) : 0
-
+  const concert = await getConcertById((await params).id).catch(() => undefined)
+  if (concert === null) notFound()
+  if (!concert) return <main id="main-content" className="container-shell py-12"><h1 className="font-display text-5xl">Detail konser</h1><CatalogNotice failed /></main>
+  const { status, open } = listing(concert, Date.now())
+  const live = isSupabaseConfigured()
+  const tiers = [...concert.ticket_tiers].sort((a,b) => a.sort_order - b.sort_order)
   return (
-    <main id="main-content" className="flex-1 pb-20 md:pb-0">
-      <ConcertHero title={concert.title} artist={concert.artist} category={concert.category} imageUrl={concert.image_url} date={concert.date} venue={concert.venue} city={concert.city} />
-      <section id="tickets" className="container-shell grid gap-10 py-12 lg:grid-cols-[minmax(0,1fr)_360px] lg:py-16">
-        <div>
-          <p className="section-label mb-4">Inventori aktual</p>
-          <h2 className="font-display text-4xl tracking-wide sm:text-5xl">Pilih kategori tiket</h2>
-          <p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground">Setiap pembelian akan melalui antrean dan reservasi server-side sebelum pembayaran.</p>
-          <div className="mt-5"><SubscribeButton eventId={concert.id} /></div>
-          <div className="mt-8">{tiers.length ? <div className="grid gap-5 sm:grid-cols-2">{tiers.map((tier) => <TicketTierCard key={tier.id} tier={tier} concertId={concert.id} />)}</div> : <EmptyState title="Tiket belum tersedia" description="Organizer belum membuka inventori tiket untuk event ini." />}</div>
+    <main id="main-content" tabIndex={-1} className="container-shell flex-1 pb-12 [overflow-wrap:anywhere]">
+      <Link className="text-link my-4" href="/concerts">Semua konser</Link>
+      <CatalogNotice />
+      <ConcertHero concert={concert} />
+      {concert.description && <p className="mt-6 max-w-3xl leading-7">{concert.description}</p>}
+      <section className="mt-10 border-t pt-8">
+        <h2 className="font-display text-4xl">Kategori tiket</h2>
+        <p className="my-4">{statuses[status]}{status === 'pending' && '. Cek jadwal lagi nanti.'}</p>
+        {open && live && <p className="mb-4">Pilih kategori dan jumlah tiket saat giliranmu tiba. Stok bisa berubah selama kamu mengantre.</p>}
+        {live && status !== 'ended' && <div className="flex flex-wrap items-center gap-4">
+          {open && <Link prefetch={false} className="gold-action" href={{ pathname: '/waiting-room', query: { eventId: concert.id } }}>Masuk antrean</Link>}
+          <SubscribeButton eventId={concert.id} />
+        </div>}
+        <div className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          {tiers.map(tier => <TicketTierCard key={tier.id} tier={tier} open={open && live} />)}
         </div>
-        <EventInfoCard date={concert.date} venue={concert.venue} city={concert.city} sold={sold} capacity={capacity} description={concert.description} />
       </section>
-      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-background/92 p-3 backdrop-blur-xl md:hidden">
-        <div className="container-shell flex items-center justify-between gap-4 px-0">
-          <div><p className="text-[10px] uppercase tracking-wider text-muted-foreground">Mulai dari</p><p className="font-mono text-sm font-bold text-war-gold">{formatIDR(lowestPrice)}</p></div>
-          <Button asChild className="rounded-xl font-bold"><Link href="#tickets">Pilih tiket <ArrowDown /></Link></Button>
-        </div>
-      </div>
     </main>
   )
 }

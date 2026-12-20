@@ -32,7 +32,15 @@ export async function proxy(request: NextRequest) {
     if (needsAuthentication && !user) {
       const url = request.nextUrl.clone()
       url.pathname = '/login'
-      url.searchParams.set('callbackUrl', pathname)
+      url.search = ''
+      const selection = new URLSearchParams()
+      if (pathname === '/waiting-room') {
+        for (const key of ['eventId', 'tierId']) {
+          const value = request.nextUrl.searchParams.get(key)
+          if (value) selection.set(key, value)
+        }
+      }
+      url.searchParams.set('callbackUrl', selection.size ? pathname + '?' + selection.toString() : pathname)
       return Response.redirect(url)
     }
 

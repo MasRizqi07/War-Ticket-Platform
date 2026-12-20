@@ -1,30 +1,10 @@
-import type { Concert } from '@/lib/types/concert'
+import type { Listing } from '@/lib/catalog'
 import { ConcertCard } from './concert-card'
-import { ConcertCardSkeleton } from './ui/skeleton-card'
 
-interface ConcertGridProps {
-  concerts: Concert[]
-  isLoading?: boolean
-}
-
-export function ConcertGrid({ concerts, isLoading = false }: ConcertGridProps) {
+export function ConcertGrid({ items }: { items: Listing[] }) {
   return (
-    <ul
-      role="list"
-      aria-label={`${concerts.length} konser tersedia`}
-      className="m-0 grid list-none grid-cols-1 gap-6 p-0 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
-    >
-      {isLoading
-        ? Array.from({ length: 6 }).map((_, i) => (
-            <li key={`skeleton-${i}`} className="list-none">
-              <ConcertCardSkeleton />
-            </li>
-          ))
-        : concerts.map((concert, index) => (
-            <li key={concert.id} className="list-none">
-              <ConcertCard concert={concert} index={index} />
-            </li>
-          ))}
+    <ul aria-label="Daftar konser" className="grid grid-cols-1 gap-x-6 gap-y-10 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      {items.map(item => <li key={item.concert.id}><ConcertCard item={item} /></li>)}
     </ul>
   )
 }

@@ -1,64 +1,30 @@
-import { z } from 'zod'
 import { ConcertGrid } from '@/components/concert-grid'
-import { EmptyState } from '@/components/feedback/empty-state'
-import { PageShell } from '@/components/layout/page-shell'
 import { SearchAndFilter } from '@/components/search-and-filter'
-import { getCities, getConcerts } from '@/lib/queries/concerts'
+import { CatalogNotice } from '@/components/catalog-notice'
+import { findListings, parseFilters, type Params } from '@/lib/catalog'
+import { getConcerts } from '@/lib/queries/concerts'
 
-const categorySchema = z.enum(['pop', 'rock', 'jazz', 'electronic', 'hiphop', 'indie', 'other'])
-const statusSchema = z.enum(['available', 'limited', 'soldout'])
-const priceSchema = z.coerce.number().positive().optional()
+export const metadata = { title: 'Jadwal konser | War Ticket' }
 
-interface ConcertsPageProps {
-  readonly searchParams: Promise<{
-    city?: string
-    category?: string
-    status?: string
-    q?: string
-    minPrice?: string
-    maxPrice?: string
-  }>
-}
-
-export default async function ConcertsPage({ searchParams }: ConcertsPageProps) {
-  const params = await searchParams
-  const category = categorySchema.safeParse(params.category)
-  const status = statusSchema.safeParse(params.status)
-  const minPrice = priceSchema.safeParse(params.minPrice)
-  const maxPrice = priceSchema.safeParse(params.maxPrice)
-
-  const [concerts, cities] = await Promise.all([
-    getConcerts({
-      ...(params.city ? { city: params.city } : {}),
-      ...(category.success ? { category: category.data } : {}),
-      ...(status.success ? { status: status.data } : {}),
-      ...(params.q ? { query: params.q } : {}),
-      ...(minPrice.success && minPrice.data ? { minPrice: minPrice.data } : {}),
-      ...(maxPrice.success && maxPrice.data ? { maxPrice: maxPrice.data } : {}),
-    }),
-    getCities(),
-  ])
-
-  const activeFilters = {
-    city: params.city || '',
-    category: params.category || '',
-    status: params.status || '',
-    q: params.q || '',
-  }
-
+export default async function ConcertsPage({ searchParams }: { searchParams: Promise<Params> }) {
+  const filters = parseFilters(await searchParams)
+  const concerts = await getConcerts().catch(() => null)
+  const cities = [...new Set((concerts ?? []).map(c => c.city))].sort()
+  if (filters.city && !cities.includes(filters.city)) cities.push(filters.city)
+  const items = findListings(concerts ?? [], filters, Date.now())
   return (
-    <PageShell eyebrow="Discovery" title="Temukan panggung berikutnya" description="Cari berdasarkan artis, kota, genre, atau ketersediaan tiket.">
-      <SearchAndFilter cities={cities} activeFilters={activeFilters} resultsCount={concerts.length} />
-      <div className="mt-8">
-        {concerts.length ? (
-          <ConcertGrid concerts={concerts} />
-        ) : (
-          <EmptyState
-            title="Konser tidak ditemukan"
-            description="Coba ubah kata pencarian atau bersihkan filter untuk melihat event lainnya."
-          />
-        )}
-      </div>
-    </PageShell>
+    <main id="main-content" tabIndex={-1} className="container-shell flex-1 py-10">
+      <h1 className="mb-6 font-display text-6xl">Jadwal konser</h1>
+      <CatalogNotice failed={!concerts} />
+      {concerts && <>
+        <form id="clear-filters" action="/concerts" />
+        <SearchAndFilter key={JSON.stringify(filters)} cities={cities} filters={filters} />
+        {filters.error ? <p className="mt-6" role="alert">{filters.error}</p> : <>
+          <h2 className="my-6 text-lg font-bold" aria-live="polite">{items.length} konser ditemukan</h2>
+          {items.length ? <ConcertGrid items={items} /> :
+            <p>{concerts.length ? 'Coba kata lain atau hapus filter untuk melihat semua konser.' : 'Belum ada jadwal konser. Cek lagi nanti.'}</p>}
+        </>}
+      </>}
+    </main>
   )
 }

@@ -2,7 +2,6 @@ import type {
   CheckoutResponse,
   CreateCheckoutRequest,
   CreateReservationRequest,
-  MidtransNotification,
   QueueJoinResponse,
   QueueStatusResponse,
   ReservationDetailResponse,
@@ -10,7 +9,6 @@ import type {
   SalesInventoryResponse,
 } from '@war-ticket/contracts'
 import { DomainError } from '@war-ticket/domain'
-import { verifyMidtransSignature } from '@war-ticket/payments'
 import type {
   CatalogRepository,
   CheckoutRepository,
@@ -28,7 +26,6 @@ export interface CheckoutGateway {
   reservation(reservationId: string, userId: string): Promise<ReservationDetailResponse>
   checkout(userId: string, idempotencyKey: string, request: CreateCheckoutRequest): Promise<CheckoutResponse>
   orderStatus(orderId: string, userId: string): Promise<CheckoutResponse>
-  acceptMidtransNotification(notification: MidtransNotification): Promise<boolean>
 }
 
 export class CanonicalCheckoutGateway implements CheckoutGateway {
@@ -66,6 +63,7 @@ export class CanonicalCheckoutGateway implements CheckoutGateway {
     if (request.salesSessionId !== session.id) {
       throw new DomainError('TENANT_BOUNDARY_VIOLATION', 'Sales session does not belong to the requested event')
     }
+    await this.catalog.assertSalesSessionEligible(session.id, userId)
     const admission = this.queue.validateAdmissionToken({
       token: request.admissionToken,
       salesSessionId: request.salesSessionId,
@@ -100,11 +98,4 @@ export class CanonicalCheckoutGateway implements CheckoutGateway {
     return this.paymentRepository.getCheckoutStatus(orderId, userId)
   }
 
-  async acceptMidtransNotification(notification: MidtransNotification): Promise<boolean> {
-    const context = await this.paymentRepository.getNotificationContext(notification.order_id)
-    if (!verifyMidtransSignature(notification, context.serverKey)) {
-      throw new DomainError('FORBIDDEN', 'Payment notification signature is invalid')
-    }
-    return this.paymentRepository.applyNotification(notification)
-  }
 }

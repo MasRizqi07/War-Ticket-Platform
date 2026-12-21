@@ -1,5 +1,37 @@
 # 🎟️ War Ticket Platform
 
+## Verifikasi lokal sebelum rilis
+
+Gunakan Node.js 22, pnpm 9 dan Docker Compose. Jalankan dari akar repo di PowerShell. Pastikan port 3000, 45491, 54322 dan 16379 kosong. Gunakan volume PostgreSQL uji baru dengan migrasi sampai 010 dan seed bawaan. Jangan arahkan pengujian ke database operasional.
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm exec playwright install chromium
+$env:COMPOSE_PROJECT_NAME = 'wtqa-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+pnpm infra:up
+try {
+  pnpm verify:local
+  if ($LASTEXITCODE) { throw 'Integrasi lokal gagal' }
+} finally {
+  docker compose -f infra/compose.yaml stop
+  Remove-Item Env:COMPOSE_PROJECT_NAME
+}
+$env:WT_DEMO_TEST = '1'
+try {
+  pnpm exec playwright test --retries=0
+  if ($LASTEXITCODE) { throw 'Tes browser demo gagal' }
+} finally {
+  Remove-Item Env:WT_DEMO_TEST
+}
+pnpm exec playwright test --config playwright.catalog.config.ts --output test-results/provider
+if ($LASTEXITCODE) { throw 'Tes katalog gagal' }
+pnpm verify
+```
+
+Tes integrasi membuat salinan sementara database seed, menjalankan transaksi paralel, lalu menghapus salinan itu. Redis memakai DB 14 dengan pengenal acak. Tes memakai simulasi pembayaran tanpa menghubungi Midtrans. Dua rangkaian Playwright membangun aplikasi dengan konfigurasi berbeda dan harus berjalan bergantian. Jalankan build normal sebelum memakai kembali hasil build lokal.
+
+Untuk rilis, periksa CI pada commit yang akan dipublikasikan, login dan batas akses tiap peran di staging, webhook sandbox, pemindaian perangkat nyata, serta uji beban sesuai target. Konfigurasi produksi di `apps/web/vercel.json` memanggil pembersihan reservasi setiap menit. Jangan menggantinya dengan pemanggilan harian. Gunakan lingkungan yang mendukung interval itu dan verifikasi pelepasan stok sebelum membuka penjualan.
+
 > **High-Performance, Concurrency-Resilient Concert Ticketing & Anti-Scalping Platform**  
 > *Arsitektur Serverless-First Berbasis Next.js 16 Turbopack, Upstash Redis REST, PostgreSQL, Supabase Auth, dan Midtrans Payment Gateway.*
 

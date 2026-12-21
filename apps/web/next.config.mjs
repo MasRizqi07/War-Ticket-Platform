@@ -34,6 +34,16 @@ const nextConfig = {
           },
         ],
       },
+      {
+        source: '/scanner',
+        headers: [
+          { key: 'Permissions-Policy', value: 'camera=(self), microphone=(), geolocation=(), payment=(self)' },
+        ],
+      },
+      {
+        source: '/:section(admin|organizer|scanner|dashboard|profile|my-tickets|checkout|waiting-room|payment|order-confirmation|notifications|reset-password|forgot-password|auth|api)/:path*',
+        headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }],
+      },
     ]
   },
 }

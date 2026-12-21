@@ -1,4 +1,5 @@
 import { parseWebConfig, type WebConfig } from '@war-ticket/config'
+import { DomainError } from '@war-ticket/domain'
 import {
   CheckoutRepository,
   CatalogRepository,
@@ -10,14 +11,12 @@ import {
   PaymentRepository,
   TenantMembershipRepository,
   type DatabaseClient,
-  type EdgeSupabaseClient,
 } from '@war-ticket/database'
 import { createLogger } from '@war-ticket/observability'
 import { createRedisClient, QueueService, type RedisClient } from '@war-ticket/redis'
 import { ServerlessCheckoutService } from '@/lib/serverless-ticketing/service'
 import { edgeRedis } from '@/lib/serverless-ticketing/redis'
 import { CanonicalCheckoutGateway, type CheckoutGateway } from '@/lib/checkout/gateway'
-import { createClient as createSupabaseClient } from '@supabase/supabase-js'
 
 interface RuntimeState {
   config?: WebConfig
@@ -36,7 +35,11 @@ globalRuntime.__warTicketRuntime = state
 export const logger = createLogger({ service: 'web' })
 
 export function config(): WebConfig {
-  state.config ??= parseWebConfig(process.env)
+  try {
+    state.config ??= parseWebConfig(process.env)
+  } catch (cause) {
+    throw new DomainError('SERVICE_UNAVAILABLE', 'Konfigurasi layanan belum lengkap.', { cause })
+  }
   return state.config
 }
 
@@ -54,7 +57,7 @@ export function database(): DatabaseClient {
 
 function requiredLegacyValue(name: string, value: string | undefined): string {
   if (value === undefined) {
-    throw new Error(`${name} is required by the legacy checkout engine`)
+    throw new DomainError('SERVICE_UNAVAILABLE', 'Layanan transaksi belum dikonfigurasi.', { cause: new Error(name) })
   }
   return value
 }
@@ -98,13 +101,7 @@ export function paymentRepository(): PaymentRepository {
 }
 
 export function edgeCheckoutRepository(): EdgeCheckoutRepository {
-  const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-  const fallback = url && key
-    ? createSupabaseClient(url, key) as unknown as EdgeSupabaseClient
-    : undefined
-  const dbClient = config().DATABASE_URL ? database() : undefined
-  return new EdgeCheckoutRepository(dbClient, fallback, edgeRedis())
+  return new EdgeCheckoutRepository(database())
 }
 
 export function serverlessCheckoutService(): ServerlessCheckoutService {

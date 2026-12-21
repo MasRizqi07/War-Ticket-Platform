@@ -1,6 +1,21 @@
 import { expect, test } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 
+for (const path of ['/community', '/promos']) {
+  test(path + ' explains unavailable services without sending requests in demo mode', async ({ page }) => {
+    test.skip(process.env.WT_DEMO_TEST !== '1', 'Requires local demo')
+    const requests: string[] = []
+    page.on('request', request => {
+      if (request.url().includes('/api' + path)) requests.push(request.url())
+    })
+    await page.goto(path, { waitUntil: 'networkidle' })
+    await expect(page.getByText(/belum terhubung/)).toBeVisible()
+    await expect(page.locator('main form')).toHaveCount(0)
+    await expect(page.getByRole('link', { name: 'Lihat jadwal konser' })).toHaveAttribute('href', '/concerts')
+    expect(requests).toEqual([])
+  })
+}
+
 test('public navigation and demo cards lead to their stated destinations', async ({ page }, testInfo) => {
   test.skip(process.env.WT_DEMO_TEST !== '1', 'Checks local demo destinations')
   test.setTimeout(120_000)

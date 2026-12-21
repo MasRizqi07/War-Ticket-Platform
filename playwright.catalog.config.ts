@@ -9,6 +9,7 @@ export default defineConfig({
   webServer: {
     ...base.webServer as Exclude<typeof base.webServer, unknown[] | undefined>,
     env: {
+      DATABASE_URL: '',
       NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:45491',
       NEXT_PUBLIC_SUPABASE_ANON_KEY: 'local-catalog-fixture',
     },

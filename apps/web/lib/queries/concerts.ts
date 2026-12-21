@@ -3,6 +3,26 @@ import { createPublicClient } from '@/lib/supabase/server'
 import type { ConcertWithTiers } from '@/lib/types/database'
 import { concerts } from '@/lib/data/concerts'
 import { isSupabaseConfigured } from '@/lib/supabase/config'
+import { database } from '@/lib/server/runtime'
+import { uuidSchema } from '@war-ticket/contracts'
+import { findListings, listing, type parseFilters } from '@/lib/catalog'
+import { pageSize, publishedConcerts } from './published'
+
+function usePublishedCatalog() {
+  return isSupabaseConfigured() && !!process.env.DATABASE_URL
+}
+
+export async function getCatalog(filters: ReturnType<typeof parseFilters>, page: number) {
+  if (usePublishedCatalog()) {
+    const result = await publishedConcerts(database(), { filters, page })
+    const now = Date.now()
+    return { ...result, items: result.concerts.map(c => listing(c, now)) }
+  }
+  const concerts = await getConcerts()
+  const rows = findListings(concerts, filters, Date.now())
+  const cities = [...new Set(concerts.map(c => c.city))].sort()
+  return { cities, total: rows.length, items: rows.slice((page - 1) * pageSize, page * pageSize) }
+}
 
 function demoConcerts(): ConcertWithTiers[] {
   return concerts.map(c => ({
@@ -15,6 +35,7 @@ function demoConcerts(): ConcertWithTiers[] {
 }
 
 export async function getConcerts(): Promise<ConcertWithTiers[]> {
+  if (usePublishedCatalog()) return (await publishedConcerts(database())).concerts
   if (!isSupabaseConfigured()) return demoConcerts()
   const { data, error } = await createPublicClient().from('concerts')
     .select('*, ticket_tiers(*)').order('date').order('id')
@@ -23,6 +44,7 @@ export async function getConcerts(): Promise<ConcertWithTiers[]> {
 }
 
 export async function getFeaturedConcerts(now: number): Promise<ConcertWithTiers[]> {
+  if (usePublishedCatalog()) return (await publishedConcerts(database(), { featured: true })).concerts
   if (!isSupabaseConfigured()) return demoConcerts().slice(0, 4)
   const { data, error } = await createPublicClient().from('concerts')
     .select('*, ticket_tiers(*)').eq('is_featured', true)
@@ -32,6 +54,10 @@ export async function getFeaturedConcerts(now: number): Promise<ConcertWithTiers
 }
 
 export const getConcertById = cache(async (id: string): Promise<ConcertWithTiers | null> => {
+  if (usePublishedCatalog()) {
+    if (!uuidSchema.safeParse(id).success) return null
+    return (await publishedConcerts(database(), { id })).concerts[0] ?? null
+  }
   if (!isSupabaseConfigured()) return demoConcerts().find(c => c.id === id) ?? null
   const { data, error } = await createPublicClient().from('concerts')
     .select('*, ticket_tiers(*)').eq('id', id).maybeSingle()

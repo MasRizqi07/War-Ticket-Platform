@@ -3,6 +3,7 @@ import { POST } from './route'
 import crypto from 'node:crypto'
 
 const mockMarkPaid = vi.fn()
+const mockFinalize = vi.fn()
 const mockMarkFailed = vi.fn()
 const mockApplyNotification = vi.fn()
 const mockGetNotificationContext = vi.fn()
@@ -13,9 +14,12 @@ vi.mock('@/lib/server/runtime', () => ({
     applyNotification: mockApplyNotification,
   }),
   edgeCheckoutRepository: () => ({
+    recordNotification: vi.fn(),
+    markNotificationProcessed: vi.fn(),
     markPaid: mockMarkPaid,
     markFailed: mockMarkFailed,
   }),
+  serverlessCheckoutService: () => ({ finalizeHold: mockFinalize }),
   logger: {
     info: vi.fn(),
     warn: vi.fn(),
@@ -82,8 +86,14 @@ describe('POST /api/v1/payments/midtrans/webhook', () => {
     expect(mockMarkPaid).not.toHaveBeenCalled()
   })
 
-  it('accepts validly-signed webhook for an edge order and marks it PAID', async () => {
+  it.each([
+    ['700000.00', 'G123456789', 200],
+    ['350000.00', 'G123456789', 409],
+    ['700000.00', 'wrong-merchant', 403],
+  ] as const)('checks edge amount %s and merchant %s before settlement', async (grossAmount, merchantId, expected) => {
+    mockFinalize.mockResolvedValue('FINALIZED')
     mockGetNotificationContext.mockResolvedValueOnce({
+      merchantId: 'G123456789',
       isEdge: true,
       tenantId: '11111111-1111-4111-8111-111111111111',
       edgeOrderId,
@@ -96,7 +106,7 @@ describe('POST /api/v1/payments/midtrans/webhook', () => {
       serverKey,
       production: false,
     })
-    mockMarkPaid.mockResolvedValueOnce('PAID')
+    mockMarkPaid.mockResolvedValue('PAID')
 
     const validSignature = computeSignature(providerOrderId, statusCode, grossAmount, serverKey)
     const payload = {
@@ -107,7 +117,7 @@ describe('POST /api/v1/payments/midtrans/webhook', () => {
       transaction_id: 'midtrans-tx-002',
       signature_key: validSignature,
       payment_type: 'bank_transfer',
-      merchant_id: 'G123456789',
+      merchant_id: merchantId,
       transaction_time: new Date().toISOString(),
     }
 
@@ -118,7 +128,12 @@ describe('POST /api/v1/payments/midtrans/webhook', () => {
     })
 
     const response = await POST(request)
-    expect(response.status).toBe(200)
+    expect(response.status).toBe(expected)
+    if (expected !== 200) {
+      expect(mockMarkPaid).not.toHaveBeenCalled()
+      expect(mockFinalize).not.toHaveBeenCalled()
+      return
+    }
     const body = (await response.json()) as { accepted: boolean }
     expect(body).toEqual({ accepted: true })
 
@@ -142,6 +157,8 @@ describe('POST /api/v1/payments/midtrans/webhook', () => {
   it('delegates legacy orders to legacy applyNotification without calling markPaid', async () => {
     mockGetNotificationContext.mockResolvedValueOnce({
       isEdge: false,
+      merchantId: 'G123456789',
+      amount: 350_000,
       tenantId: '11111111-1111-4111-8111-111111111111',
       paymentAttemptId: 'attempt-uuid-legacy',
       serverKey,

@@ -1,7 +1,7 @@
 import type { ConcertWithTiers } from './types/database'
 
 export const genres = { pop: 'Pop', rock: 'Rock', jazz: 'Jazz', electronic: 'Elektronik', hiphop: 'Hip-hop', indie: 'Indie', other: 'Lainnya' }
-export const statuses = { available: 'Tersedia', limited: 'Terbatas', soldout: 'Habis', pending: 'Belum ada kategori', ended: 'Sudah berlangsung' }
+export const statuses = { available: 'Tersedia', limited: 'Terbatas', soldout: 'Habis', pending: 'Belum ada kategori', closed: 'Penjualan belum dibuka atau sedang dijeda', ended: 'Sudah berlangsung' }
 export const sorts = { date: 'Tanggal terdekat', price: 'Harga terendah', title: 'Nama konser' }
 
 export type Params = Record<string, string | string[] | undefined>
@@ -27,9 +27,10 @@ export function parseFilters(params: Params) {
 export function listing(concert: ConcertWithTiers, now: number) {
   let price: number | null = null
   for (const tier of concert.ticket_tiers) {
-    if (tier.capacity > tier.sold && (price === null || tier.price < price)) price = tier.price
+    if ((tier.remaining ?? tier.capacity - tier.sold) > 0 && (price === null || tier.price < price)) price = tier.price
   }
   const status = Date.parse(concert.date) <= now ? 'ended'
+    : concert.on_sale === false ? 'closed'
     : concert.status === 'soldout' ? 'soldout'
     : !concert.ticket_tiers.length ? 'pending'
     : price === null ? 'soldout' : concert.status

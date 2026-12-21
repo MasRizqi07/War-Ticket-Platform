@@ -20,5 +20,6 @@ export interface TicketTier {
   price: number
   capacity: number
   sold: number
+  remaining?: number
   perks?: string[]
 }

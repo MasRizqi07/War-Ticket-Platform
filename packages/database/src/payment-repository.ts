@@ -26,6 +26,8 @@ interface PaymentItemRow {
 }
 
 interface NotificationContextRow {
+  readonly merchant_id: string
+  readonly amount: number
   readonly tenant_id: string
   readonly payment_attempt_id: string
   readonly environment: 'SANDBOX' | 'PRODUCTION'
@@ -33,6 +35,7 @@ interface NotificationContextRow {
 }
 
 interface EdgeNotificationContextRow {
+  readonly merchant_id: string
   readonly edge_order_id: string
   readonly tenant_id: string
   readonly user_id: string
@@ -79,6 +82,8 @@ export interface PaymentCreationContext {
 }
 
 export interface LegacyNotificationContext {
+  readonly merchantId: string
+  readonly amount: number
   readonly isEdge?: false
   readonly tenantId: string
   readonly paymentAttemptId: string
@@ -87,6 +92,7 @@ export interface LegacyNotificationContext {
 }
 
 export interface EdgeNotificationContext {
+  readonly merchantId: string
   readonly isEdge: true
   readonly tenantId: string
   readonly edgeOrderId: string
@@ -318,7 +324,7 @@ export class PaymentRepository {
     }
 
     const rows = await this.sql<NotificationContextRow[]>`
-      select payment.tenant_id, payment.id as payment_attempt_id,
+      select payment.tenant_id, payment.id as payment_attempt_id, payment.amount, merchant.merchant_id,
              merchant.environment, merchant.encrypted_server_key
       from ticketing.payment_attempts payment
       join ticketing.merchant_configs merchant
@@ -331,6 +337,8 @@ export class PaymentRepository {
     if (row !== undefined) {
       return {
         isEdge: false,
+        merchantId: row.merchant_id,
+        amount: row.amount,
         tenantId: row.tenant_id,
         paymentAttemptId: row.payment_attempt_id,
         serverKey: this.cipher.decrypt(row.encrypted_server_key),
@@ -343,7 +351,7 @@ export class PaymentRepository {
 
   private async getEdgeNotificationContext(providerOrderId: string): Promise<EdgeNotificationContext> {
     const rows = await this.sql<EdgeNotificationContextRow[]>`
-      select edge_order.id as edge_order_id, edge_order.tenant_id,
+      select edge_order.id as edge_order_id, edge_order.tenant_id, merchant.merchant_id,
              edge_order.user_id, edge_order.event_id, edge_order.tier_id,
              edge_order.quantity, edge_order.amount, edge_order.status,
              merchant.environment, merchant.encrypted_server_key
@@ -357,6 +365,7 @@ export class PaymentRepository {
     if (row === undefined) throw new DomainError('NOT_FOUND', 'Payment notification order was not found')
     return {
       isEdge: true,
+      merchantId: row.merchant_id,
       tenantId: row.tenant_id,
       edgeOrderId: row.edge_order_id,
       userId: row.user_id,
@@ -375,6 +384,9 @@ export class PaymentRepository {
       transactionStatus: notification.transaction_status,
       ...(notification.fraud_status === undefined ? {} : { fraudStatus: notification.fraud_status }),
     })
+    if (newStatus === 'SUCCEEDED' && notification.status_code !== '200') {
+      throw new DomainError('CONFLICT', 'Payment success requires confirmation from the provider')
+    }
     const providerEventKey = [
       notification.transaction_id,
       notification.transaction_status,

@@ -48,7 +48,8 @@ export default function MyTicketsPage() {
   const [activeTab, setActiveTab] = useState<TicketTab>('upcoming')
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState<BuyerTicket | null>(null)
-  const [qr, setQr] = useState<QrView | null>(null)
+  const [qr, setQr] = useState<(QrView & { ticketId: string }) | null>(null)
+  const [qrError, setQrError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -73,27 +74,39 @@ export default function MyTicketsPage() {
       return
     }
     let cancelled = false
+    const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
+    let expiry: ReturnType<typeof setTimeout> | undefined
+    setQrError(null)
     const refresh = async (): Promise<void> => {
       try {
         const next = (await apiJson(`/api/tickets/${selected.id}/qr`, {
           method: 'POST',
+          signal: controller.signal,
         })) as QrView
         if (!cancelled) {
-          setQr(next)
-          setError(null)
-          timer = setTimeout(() => void refresh(), 30_000)
+          const ttl = Date.parse(next.expiresAt) - Date.now()
+          if (!(ttl > 0)) throw new Error('QR kedaluwarsa. Periksa jam perangkat Anda.')
+          clearTimeout(expiry)
+          setQr({ ...next, ticketId: selected.id })
+          setQrError(null)
+          expiry = setTimeout(() => setQr(null), ttl)
+          timer = setTimeout(() => void refresh(), Math.min(30_000, Math.max(1000, ttl - 5000)))
         }
       } catch (cause) {
         if (!cancelled) {
-          setError(cause instanceof Error ? cause.message : 'QR dinamis belum tersedia.')
+          setQr(null)
+          setQrError(cause instanceof Error ? cause.message : 'QR belum tersedia.')
+          timer = setTimeout(() => void refresh(), 15_000)
         }
       }
     }
     void refresh()
     return () => {
       cancelled = true
-      if (timer) clearTimeout(timer)
+      controller.abort()
+      clearTimeout(expiry)
+      clearTimeout(timer)
     }
   }, [selected])
 
@@ -156,7 +169,7 @@ export default function MyTicketsPage() {
           <span className="section-label">USER PORTAL</span>
           <h1 className="mt-2 font-display text-4xl sm:text-5xl">TIKET & RIWAYAT</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Data langsung dari order terverifikasi; QR masuk dinamis dengan validasi anti-replay.
+            Buka QR saat tiba di pintu masuk. Setiap tiket hanya bisa dipindai sekali.
           </p>
         </div>
         <Button asChild variant="outline">
@@ -313,7 +326,7 @@ export default function MyTicketsPage() {
             </button>
             <h2 className="font-display text-3xl">QR MASUK DINAMIS</h2>
             <p className="mt-1 font-mono text-xs text-war-gold">{selected.ticketCode}</p>
-            {qr ? (
+            {qr && qr.ticketId === selected.id ? (
               <>
                 <Image
                   src={qr.imageDataUrl}
@@ -329,7 +342,7 @@ export default function MyTicketsPage() {
               </>
             ) : (
               <div className="my-12">
-                <LoadingState label="Menerbitkan QR dinamis aman…" />
+                {qrError ? <p role="alert">{qrError} Kami akan mencoba lagi dalam 15 detik.</p> : <LoadingState label="Memuat QR…" />}
               </div>
             )}
           </section>

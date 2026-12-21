@@ -126,7 +126,10 @@ end
 local hold = cjson.decode(payload)
 if hold.orderId ~= ARGV[3] then return {-1, 'ORDER_MISMATCH'} end
 
-if ARGV[2] == 'SUCCESS' then
+local now = redis.call('TIME')
+local expired = tonumber(hold.expiresAtEpochMs) <= tonumber(now[1]) * 1000 + math.floor(tonumber(now[2]) / 1000)
+
+if ARGV[2] == 'SUCCESS' and not expired then
   redis.call('HSET', KEYS[4], ARGV[1], 'COMPLETED')
 else
   redis.call('INCRBY', KEYS[2], tonumber(hold.quantity))
@@ -136,6 +139,7 @@ end
 redis.call('DEL', KEYS[1])
 redis.call('ZREM', KEYS[5], ARGV[1])
 redis.call('INCR', KEYS[3])
+if expired then return {0, 'RELEASED'} end
 return {1, ARGV[2]}
 `
 

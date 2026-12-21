@@ -2,6 +2,8 @@
 
 import { use, useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { uuidSchema } from '@war-ticket/contracts'
+import { ReloadButton } from '@/components/reload-button'
 import { reservationResponseSchema, salesInventoryResponseSchema, type SalesInventoryResponse } from '@war-ticket/contracts'
 import { CheckoutProgress } from '@/components/checkout/checkout-progress'
 import { SeatMap } from '@/components/checkout/seat-map'
@@ -18,6 +20,10 @@ interface SelectionPageProps {
 
 export default function TicketSelectionPage({ searchParams }: SelectionPageProps) {
   const { eventId, salesSessionId } = use(searchParams)
+  return <Selection key={eventId + '/' + salesSessionId} eventId={eventId} salesSessionId={salesSessionId} />
+}
+
+function Selection({ eventId, salesSessionId }: { eventId: string | undefined; salesSessionId: string | undefined }) {
   const router = useRouter()
   const [inventory, setInventory] = useState<SalesInventoryResponse | null>(null)
   const [quantities, setQuantities] = useState<Record<string, number>>({})
@@ -26,12 +32,20 @@ export default function TicketSelectionPage({ searchParams }: SelectionPageProps
   const [submitting, setSubmitting] = useState(false)
 
   useEffect(() => {
-    if (!eventId || !salesSessionId) { setError('Event atau sales session tidak ditemukan.'); return }
+    if (!eventId || !salesSessionId || !uuidSchema.safeParse(eventId).success || !uuidSchema.safeParse(salesSessionId).success) {
+      setError('Sesi penjualan tidak ditemukan. Masuk melalui halaman konser.')
+      return
+    }
     let cancelled = false
-    void apiJson(`/api/events/${eventId}/inventory`)
-      .then((body) => { if (!cancelled) setInventory(salesInventoryResponseSchema.parse(body)) })
+    const controller = new AbortController()
+    void apiJson(`/api/v1/sales-sessions/${salesSessionId}/inventory`, { signal: controller.signal })
+      .then((body) => {
+        const data = salesInventoryResponseSchema.parse(body)
+        if (data.event.id !== eventId || data.salesSessionId !== salesSessionId) throw new Error('Sesi tidak cocok dengan konser.')
+        if (!cancelled) setInventory(data)
+      })
       .catch((cause: unknown) => { if (!cancelled) setError(cause instanceof Error ? cause.message : 'Inventori gagal dimuat.') })
-    return () => { cancelled = true }
+    return () => { cancelled = true; controller.abort() }
   }, [eventId, salesSessionId])
 
   const selectedCount = useMemo(() => Object.values(quantities).reduce((sum, quantity) => sum + quantity, 0) + selectedSeats.size, [quantities, selectedSeats])
@@ -58,7 +72,7 @@ export default function TicketSelectionPage({ searchParams }: SelectionPageProps
   }
 
   const reserve = async (): Promise<void> => {
-    if (!eventId || !salesSessionId || !inventory || selectedCount === 0) return
+    if (!eventId || !salesSessionId || !inventory || selectedCount === 0 || submitting) return
     const admissionToken = sessionStorage.getItem(`admission:${salesSessionId}`)
     if (!admissionToken) { router.replace(`/waiting-room?eventId=${eventId}`); return }
     const generalAdmissionItems = inventory.ticketTypes
@@ -69,7 +83,7 @@ export default function TicketSelectionPage({ searchParams }: SelectionPageProps
     setSubmitting(true)
     setError(null)
     try {
-      const body = await apiJson(`/api/events/${eventId}/reserve`, { method: 'POST', body: JSON.stringify({ salesSessionId, admissionToken, items: [...generalAdmissionItems, ...assignedSeatItems] }) })
+      const body = await apiJson('/api/v1/reservations', { method: 'POST', body: JSON.stringify({ salesSessionId, admissionToken, items: [...generalAdmissionItems, ...assignedSeatItems] }) })
       const reservation = reservationResponseSchema.parse(body)
       sessionStorage.removeItem(`admission:${salesSessionId}`)
       router.push(`/payment?reservationId=${reservation.id}`)
@@ -88,7 +102,7 @@ export default function TicketSelectionPage({ searchParams }: SelectionPageProps
     <PageShell eyebrow="Giliran Anda" title={inventory?.event.title ?? 'Pilih tiket'} description="Pilih maksimal empat tiket. Ketersediaan dikonfirmasi saat reservasi.">
       <CheckoutProgress current={2} />
       {error && <InlineAlert variant="error" className="mb-6">{error}</InlineAlert>}
-      {!inventory ? <LoadingState label="Mengambil inventori aktual…" /> : (
+      {!inventory ? error ? <ReloadButton /> : <LoadingState label="Memuat kategori dan kursi…" /> : (
         <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px]">
           <div className="space-y-10">
             <section><h2 className="mb-4 font-display text-3xl tracking-wide">General admission</h2><div className="grid gap-4 sm:grid-cols-2">{inventory.ticketTypes.filter((type) => type.mode === 'GENERAL_ADMISSION').map((type) => <TicketQuantityCard key={type.id} name={type.name} price={type.price} available={type.available} quantity={quantities[type.id] ?? 0} selectedCount={selectedCount} onChange={(delta) => changeQuantity(type.id, delta, type.available)} />)}</div></section>

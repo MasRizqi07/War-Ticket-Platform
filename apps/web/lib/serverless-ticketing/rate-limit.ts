@@ -2,6 +2,7 @@ import { Ratelimit } from '@upstash/ratelimit'
 import type { Redis } from '@upstash/redis'
 import { DomainError } from '@war-ticket/domain'
 import { edgeRedis } from './redis'
+import { redis as directRedis } from '@/lib/server/runtime'
 
 type Operation = 'join' | 'status' | 'reserve'
 
@@ -53,6 +54,20 @@ export async function enforceRateLimit(input: {
   userId: string
   request: Request
 }): Promise<void> {
+  if (!process.env.UPSTASH_REDIS_REST_URL && !process.env.KV_REST_API_URL) {
+    const limit = input.operation === 'status' ? 30 : 10
+    const client = directRedis()
+    const counts = await Promise.all(['user:' + input.userId, 'ip:' + requestIp(input.request)].map(subject =>
+      client.eval(
+        "local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],60) end; return n",
+        1, ['wt', input.operation, input.eventId, subject].join(':'),
+      ),
+    ))
+    if (counts.some(count => Number(count) > limit)) {
+      throw new DomainError('RATE_LIMITED', 'Terlalu banyak permintaan. Coba lagi dalam satu menit.', { retryable: true })
+    }
+    return
+  }
   limiters ??= createLimiters(edgeRedis())
   const limiter = limiters[input.operation]
   const [user, ip] = await Promise.all([

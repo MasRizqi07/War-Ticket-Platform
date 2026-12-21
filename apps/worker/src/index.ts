@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { setTimeout as delay } from 'node:timers/promises'
+import { runWorker } from './run-worker'
 import { z } from 'zod'
 import { parseWorkerConfig } from '@war-ticket/config'
 import {
@@ -31,7 +31,7 @@ const maintenance = new MaintenanceRepository(database)
 const schedules = new QueueScheduleRepository(database, cipher)
 const queue = new QueueService(redis, { signingSecret: config.QUEUE_SIGNING_SECRET })
 
-let stopping = false
+const shutdown = new AbortController()
 
 async function dispatch(message: OutboxMessage): Promise<void> {
   const payload = paymentEventSchema.parse(message.payload)
@@ -164,18 +164,16 @@ async function tick(): Promise<void> {
   })
 }
 
-async function shutdown(signal: string): Promise<void> {
-  if (stopping) return
-  stopping = true
+function stop(signal: string): void {
+  if (shutdown.signal.aborted) return
+  shutdown.abort()
   logger.info('worker_stopping', { signal })
-  await Promise.allSettled([database.end({ timeout: 5 }), redis.quit()])
 }
 
-process.once('SIGINT', () => void shutdown('SIGINT'))
-process.once('SIGTERM', () => void shutdown('SIGTERM'))
+process.once('SIGINT', () => stop('SIGINT'))
+process.once('SIGTERM', () => stop('SIGTERM'))
 
 logger.info('worker_started')
-while (!stopping) {
-  await tick()
-  if (!stopping) await delay(config.WORKER_POLL_INTERVAL_MS)
-}
+await runWorker(shutdown.signal, config.WORKER_POLL_INTERVAL_MS, tick, async () => {
+  await Promise.allSettled([database.end({ timeout: 5 }), redis.quit()])
+})

@@ -24,11 +24,20 @@ export default function ScannerPage() {
   const [result, setResult] = useState<Redemption | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => () => controlsRef.current?.stop(), []);
+  const cameraSession = useRef(0);
+  function stopCamera() {
+    cameraSession.current += 1;
+    controlsRef.current?.stop();
+    controlsRef.current = null;
+  }
+
+  useEffect(() => () => stopCamera(), []);
 
   const redeem = async (value: string): Promise<void> => {
     if (processingRef.current) return;
     processingRef.current = true;
+    stopCamera();
+    setScanning(false);
     setSubmitting(true);
     setError(null);
     setResult(null);
@@ -39,12 +48,8 @@ export default function ScannerPage() {
       })) as Redemption;
       setResult(response);
       setToken("");
-      controlsRef.current?.stop();
-      setScanning(false);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Tiket tidak valid.");
-      controlsRef.current?.stop();
-      setScanning(false);
     } finally {
       processingRef.current = false;
       setSubmitting(false);
@@ -52,19 +57,24 @@ export default function ScannerPage() {
   };
 
   const startCamera = async (): Promise<void> => {
+    if (!videoRef.current || processingRef.current) return;
+    const session = ++cameraSession.current;
     setError(null);
     setResult(null);
     setScanning(true);
     try {
       const reader = new BrowserQRCodeReader();
-      controlsRef.current = await reader.decodeFromVideoDevice(
+      const controls = await reader.decodeFromVideoDevice(
         undefined,
-        videoRef.current!,
+        videoRef.current,
         (scanResult) => {
-          if (scanResult) void redeem(scanResult.getText());
+          if (session === cameraSession.current && scanResult) void redeem(scanResult.getText());
         },
       );
+      if (session !== cameraSession.current) controls.stop();
+      else controlsRef.current = controls;
     } catch (cause) {
+      if (session !== cameraSession.current) return;
       setScanning(false);
       setError(
         cause instanceof Error ? cause.message : "Kamera tidak tersedia.",
@@ -79,10 +89,9 @@ export default function ScannerPage() {
     >
       <header>
         <span className="section-label">GATE OPERATIONS</span>
-        <h1 className="mt-2 font-display text-5xl">ATOMIC QR SCANNER</h1>
+        <h1 className="mt-2 font-display text-5xl">Pindai tiket</h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          Satu QR hanya dapat diredeem sekali melalui transaksi row-lock
-          PostgreSQL.
+          Pindai QR di tiket pengunjung. Tunggu konfirmasi sebelum mengizinkan masuk.
         </p>
       </header>
       {result && (
@@ -102,6 +111,7 @@ export default function ScannerPage() {
           Kode gate
           <input
             value={gate}
+            disabled={scanning || submitting}
             onChange={(event) => setGate(event.target.value)}
             className="mt-2 w-full rounded-xl border border-white/10 bg-black/40 px-4 py-3 text-foreground"
           />
@@ -120,19 +130,24 @@ export default function ScannerPage() {
           )}
         </div>
         <Button
-          onClick={() => void startCamera()}
-          disabled={scanning || submitting}
+          onClick={() => {
+            if (!scanning) return void startCamera();
+            stopCamera();
+            setScanning(false);
+          }}
+          disabled={submitting || !gate.trim()}
           className="w-full"
         >
           <Camera />
-          {scanning ? "Kamera aktif…" : "Aktifkan kamera QR"}
+          {scanning ? "Matikan kamera" : "Aktifkan kamera QR"}
         </Button>
         <div className="flex items-center gap-3 text-xs text-muted-foreground">
           <span className="h-px flex-1 bg-white/10" />
-          fallback manual
+          atau masukkan kode tiket
           <span className="h-px flex-1 bg-white/10" />
         </div>
         <textarea
+          aria-label="Kode QR tiket"
           value={token}
           onChange={(event) => setToken(event.target.value)}
           placeholder="Tempel token QR untuk perangkat tanpa kamera"
@@ -141,8 +156,8 @@ export default function ScannerPage() {
         />
         <Button
           variant="outline"
-          onClick={() => void redeem(token)}
-          disabled={token.length < 40 || submitting}
+          onClick={() => void redeem(token.trim())}
+          disabled={token.trim().length < 40 || submitting || !gate.trim()}
           className="w-full"
         >
           Validasi token

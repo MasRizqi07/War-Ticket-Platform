@@ -1,143 +1,89 @@
 'use client'
 
+import Link from 'next/link'
 import { use, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { queueJoinResponseSchema, queueStatusResponseSchema } from '@war-ticket/contracts'
+import { queueStatusResponseSchema, uuidSchema, type QueueStatusResponse } from '@war-ticket/contracts'
+import { z } from 'zod'
 import { CheckoutProgress } from '@/components/checkout/checkout-progress'
-import { InlineAlert } from '@/components/feedback/inline-alert'
-import { LoadingState } from '@/components/feedback/loading-state'
 import { PageShell } from '@/components/layout/page-shell'
 import { QueueStatusCard } from '@/components/queue/queue-status-card'
-import { Button } from '@/components/ui/button'
+import { ReloadButton } from '@/components/reload-button'
 import { ApiClientError, apiJson } from '@/lib/client/api'
 
-interface WaitingRoomProps {
-  readonly searchParams: Promise<{
-    eventId?: string
-    tierId?: string
-    title?: string
-  }>
+const sessionSchema = z.object({ id: uuidSchema, title: z.string() })
+
+export default function WaitingRoom({ searchParams }: { searchParams: Promise<{ eventId?: string }> }) {
+  const { eventId } = use(searchParams)
+  return <Session key={eventId} eventId={eventId} />
 }
 
-interface QueueView {
-  readonly entryId: string
-  readonly salesSessionId: string
-  readonly state: string
-  readonly position: number | null
-  readonly estimatedWaitSeconds: number | null
-  readonly pollAfterMs: number
-  readonly admissionToken?: string
-}
-
-export default function WaitingRoom({ searchParams }: WaitingRoomProps) {
-  const params = use(searchParams)
+function Session({ eventId }: { eventId: string | undefined }) {
   const router = useRouter()
-  const [queue, setQueue] = useState<QueueView | null>(null)
+  const [queue, setQueue] = useState<QueueStatusResponse | null>(null)
+  const [title, setTitle] = useState('Ruang antrean')
   const [error, setError] = useState<string | null>(null)
-  const eventId = params.eventId
+  const valid = uuidSchema.safeParse(eventId).success
 
   useEffect(() => {
-    if (!eventId) {
-      setError('Event tidak ditemukan.')
-      return
-    }
-    let cancelled = false
+    if (!eventId || !valid) return
+    const controller = new AbortController()
+    const { signal } = controller
     let timer: ReturnType<typeof setTimeout> | undefined
-
-    const handleError = (cause: unknown): boolean => {
-      if (cancelled) return false
-      if (cause instanceof ApiClientError && cause.status === 401) {
-        const callback = `/waiting-room?eventId=${eventId}${params.tierId ? `&tierId=${params.tierId}` : ''}`
-        router.replace(`/login?callbackUrl=${encodeURIComponent(callback)}`)
-        return false
-      }
-      setError(cause instanceof Error ? cause.message : 'Antrean sedang tidak tersedia.')
-      return true
-    }
-
-    const parseQueue = (body: unknown, initial: boolean): QueueView => {
-      const result = initial
-        ? queueJoinResponseSchema.parse(body)
-        : queueStatusResponseSchema.parse(body)
-      return {
-        entryId: result.entryId,
-        salesSessionId: result.salesSessionId,
-        state: result.state,
-        position: result.position,
-        estimatedWaitSeconds: result.estimatedWaitSeconds,
-        pollAfterMs: result.pollAfterMs,
-        ...('admissionToken' in result && typeof result.admissionToken === 'string'
-          ? { admissionToken: result.admissionToken }
-          : {}),
-      }
-    }
-
-    const route = `/api/events/${eventId}`
-
-    const poll = async (): Promise<void> => {
+    let sessionId: string
+    const update = async (join: boolean): Promise<void> => {
       try {
-        const body = await apiJson(`${route}/queue-status`)
-        const next = parseQueue(body, false)
-        if (cancelled) return
+        if (join) {
+          const session = sessionSchema.parse(await apiJson('/api/v1/events/' + eventId + '/active-sales-session', { signal }))
+          if (signal.aborted) return
+          setTitle(session.title)
+          sessionId = session.id
+        }
+        const response = await apiJson('/api/v1/sales-sessions/' + sessionId + '/queue', { method: join ? 'POST' : 'GET', signal })
+        if (signal.aborted) return
+        const next = queueStatusResponseSchema.parse(response)
+        if (next.salesSessionId !== sessionId) throw new Error('Sesi antrean berubah.')
         setQueue(next)
         setError(null)
-        if (next.state === 'ADMITTED') {
-          if (next.admissionToken) {
-            sessionStorage.setItem(`admission:${next.salesSessionId}`, next.admissionToken)
-            router.replace(`/checkout/select?eventId=${eventId}&salesSessionId=${next.salesSessionId}`)
-          }
+        if (next.state === 'ADMITTED' && next.admissionToken) {
+          sessionStorage.setItem('admission:' + sessionId, next.admissionToken)
+          router.replace('/checkout/select?' + new URLSearchParams({ eventId, salesSessionId: sessionId }).toString())
           return
         }
-        if (next.state !== 'EXPIRED') timer = setTimeout(() => void poll(), next.pollAfterMs)
+        if (next.state === 'ADMITTED' && !join) {
+          setError('Akses ke pemilihan tiket belum tersedia. Muat ulang untuk memeriksa giliranmu.')
+          return
+        }
+        if (next.state !== 'EXPIRED' && next.state !== 'CONSUMED') {
+          timer = setTimeout(() => void update(false), next.pollAfterMs)
+        }
       } catch (cause) {
-        if (handleError(cause)) timer = setTimeout(() => void poll(), 10_000)
+        if (signal.aborted) return
+        if (cause instanceof ApiClientError && cause.status === 401) {
+          router.replace('/login?callbackUrl=' + encodeURIComponent('/waiting-room?eventId=' + eventId))
+          return
+        }
+        const retry = !join && (cause instanceof TypeError || (cause instanceof ApiClientError && cause.retryable))
+        if (retry) {
+          setError('Koneksi terputus. Kami akan memeriksa antrean lagi.')
+          timer = setTimeout(() => void update(false), cause instanceof ApiClientError && cause.status === 429 ? 60000 : 10000)
+        } else {
+          setError(cause instanceof ApiClientError && cause.status === 403 ? 'Akun ini tidak memiliki akses ke sesi penjualan.' : 'Antrean belum tersedia. Periksa jadwal atau muat ulang.')
+        }
       }
     }
-
-    const join = async (): Promise<void> => {
-      try {
-        const body = await apiJson(`${route}/join-queue`, { method: 'POST' })
-        const joined = parseQueue(body, true)
-        if (cancelled) return
-        setQueue(joined)
-        timer = setTimeout(() => void poll(), joined.pollAfterMs)
-      } catch (cause) {
-        handleError(cause)
-      }
-    }
-
-    void join()
-    return () => {
-      cancelled = true
-      if (timer) clearTimeout(timer)
-    }
-  }, [eventId, params.tierId, router])
+    void update(true)
+    return () => { controller.abort(); clearTimeout(timer) }
+  }, [eventId, router, valid])
 
   return (
-    <PageShell
-      eyebrow="Live queue"
-      title={params.title ?? 'Ruang antrean'}
-      description="Tetap di halaman ini. Posisi diproses secara fair dan akan dialihkan otomatis saat giliran Anda tiba."
-      className="max-w-3xl"
-    >
+    <PageShell title={title} className="max-w-3xl">
       <CheckoutProgress current={1} />
-      {error ? (
-        <div className="space-y-4">
-          <InlineAlert variant="error">{error}</InlineAlert>
-          <Button variant="outline" onClick={() => window.location.reload()} className="w-full rounded-xl">
-            Coba lagi
-          </Button>
-        </div>
-      ) : queue ? (
-        <>
-          <QueueStatusCard queue={queue} />
-          <InlineAlert className="mt-4">
-            Halaman boleh dibuka kembali, tetapi jangan keluar dari akun selama antrean berlangsung.
-          </InlineAlert>
-        </>
-      ) : (
-        <LoadingState label="Mendaftarkan posisi antrean…" />
-      )}
+      {!valid ? <p>Pilih konser untuk masuk antrean.</p> : <>
+        {error && <div role="alert"><p>{error}</p><ReloadButton /></div>}
+        {queue ? <QueueStatusCard queue={queue} /> : !error && <p role="status">Memeriksa sesi penjualan…</p>}
+      </>}
+      <Link href="/concerts" className="text-link">Lihat jadwal konser</Link>
     </PageShell>
   )
 }

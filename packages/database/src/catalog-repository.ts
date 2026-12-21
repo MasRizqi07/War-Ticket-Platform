@@ -52,6 +52,8 @@ export class CatalogRepository {
       left join ticketing.event_seats seat
         on seat.tenant_id = type.tenant_id and seat.ticket_type_id = type.id
       where type.event_id = ${session.event_id}
+        and (type.sale_start_at is null or type.sale_start_at <= now())
+        and (type.sale_end_at is null or type.sale_end_at > now())
       group by type.id, pool.capacity, pool.held, pool.sold
       order by type.price, type.code
     `
@@ -70,6 +72,9 @@ export class CatalogRepository {
       join ticketing.venue_sections section
         on section.tenant_id = venue_seat.tenant_id and section.id = venue_seat.section_id
       where event_seat.event_id = ${session.event_id}
+        and ticket_type.event_id = event_seat.event_id
+        and (ticket_type.sale_start_at is null or ticket_type.sale_start_at <= now())
+        and (ticket_type.sale_end_at is null or ticket_type.sale_end_at > now())
       order by section.sort_order, venue_seat.row_label, venue_seat.seat_number
     `
     return {
@@ -106,9 +111,13 @@ export class CatalogRepository {
       join ticketing.events event
         on event.tenant_id = session.tenant_id and event.id = session.event_id
       where session.event_id = ${eventId}
+        and event.approval_status = 'PUBLISHED' and event.starts_at > now()
+        and session.pre_queue_opens_at <= now()
         and session.status in ('PRE_QUEUE', 'OPEN', 'PAUSED')
         and session.sales_close_at > now()
-      order by session.sales_open_at
+      order by case session.status when 'OPEN' then 0 when 'PRE_QUEUE' then 1 else 2 end,
+               exists (select 1 from ticketing.elite_presales p where p.sales_session_id = session.id),
+               session.sales_open_at, session.id
       limit 1
     `
     const row = rows[0]
@@ -124,7 +133,11 @@ export class CatalogRepository {
       left join public.elite_memberships membership
         on membership.user_id = ${userId} and membership.status = 'ACTIVE'
        and membership.starts_at <= now() and membership.ends_at > now()
+      join ticketing.events event on event.id = session.event_id and event.tenant_id = session.tenant_id
       where session.id = ${salesSessionId}
+        and event.approval_status = 'PUBLISHED' and event.starts_at > now()
+        and session.status in ('PRE_QUEUE','OPEN','PAUSED')
+        and session.pre_queue_opens_at <= now() and session.sales_close_at > now()
     `
     const row = rows[0]
     if (!row) throw new DomainError('NOT_FOUND', 'Sales session was not found')

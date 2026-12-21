@@ -21,6 +21,7 @@
     "fixture:seed": "pnpm --filter @war-ticket/web fixture:seed",
     "gates:verify": "pnpm --filter @war-ticket/web gates:verify",
     "infra:up": "docker compose -f infra/compose.yaml up -d --wait",
+    "verify:local": "pnpm --filter @war-ticket/web exec tsx scripts/verify-local.ts",
     "infra:down": "docker compose -f infra/compose.yaml down",
     "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
     "clean": "turbo run clean"

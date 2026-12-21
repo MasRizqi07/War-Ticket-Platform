@@ -189,6 +189,8 @@ export class EdgeCheckoutRepository {
                  count(*)::integer as tier_count
           from public.ticket_tiers
           where concert_id = ${eventId}
+            and exists (select 1 from public.concerts c where c.id = concert_id and c.tenant_id is not null and c.date > now())
+            and not exists (select 1 from ticketing.events e where e.id = concert_id)
         `
         const row = rows[0]
         if (row === undefined || row.tier_count === 0) {
@@ -230,6 +232,8 @@ export class EdgeCheckoutRepository {
             select id, name, price, greatest(capacity - sold, 0)::integer as available
             from public.ticket_tiers
             where concert_id = ${input.eventId}
+              and exists (select 1 from public.concerts c where c.id = concert_id and c.tenant_id is not null and c.date > now())
+              and not exists (select 1 from ticketing.events e where e.id = concert_id)
               and (${input.tierId ?? null}::uuid is null or id = ${input.tierId ?? null}::uuid)
             order by sort_order
             limit 2
@@ -342,13 +346,18 @@ export class EdgeCheckoutRepository {
       await this.sql.begin(async (transaction) => {
         await transaction`
           insert into ticketing.edge_orders (
-            id, user_id, event_id, tier_id, idempotency_key, request_hash,
+            id, tenant_id, user_id, event_id, tier_id, idempotency_key, request_hash,
             provider_order_id, quantity, unit_price, amount, hold_expires_at
-          ) values (
-            ${order.id}, ${order.userId}, ${order.eventId}, ${order.tierId},
+          ) select
+            ${order.id}, concert.tenant_id, ${order.userId}, concert.id, tier.id,
             ${order.idempotencyKey}, ${order.requestHash}, ${order.providerOrderId},
             ${order.quantity}, ${order.unitPrice}, ${order.amount}, ${order.holdExpiresAt}
-          )
+          from public.concerts concert
+          join public.ticket_tiers tier on tier.concert_id = concert.id
+          where concert.id = ${order.eventId} and concert.tenant_id is not null
+            and concert.date > now() and concert.status <> 'soldout'
+            and tier.id = ${order.tierId} and tier.price = ${order.unitPrice}
+            and not exists (select 1 from ticketing.events e where e.id = concert.id)
           on conflict do nothing
         `
         const rows = await transaction<EdgeOrderRow[]>`
@@ -383,6 +392,7 @@ export class EdgeCheckoutRepository {
         throw error
       }
 
+      if (!this.supabaseFallback) throw error
       try {
         await this.upsertHoldOrderWithSupabase(order)
         logger.warn('edge_order_primary_persistence_failed_fallback_succeeded', {

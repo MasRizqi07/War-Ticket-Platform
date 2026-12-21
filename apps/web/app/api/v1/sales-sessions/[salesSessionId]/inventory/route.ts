@@ -8,9 +8,10 @@ interface RouteContext {
 
 export async function GET(request: Request, context: RouteContext): Promise<Response> {
   try {
-    await requireUser()
+    const user = await requireUser()
     const { salesSessionId } = await context.params
-    const inventory = await catalogRepository().getSalesInventory(uuidSchema.parse(salesSessionId))
+    await catalogRepository().assertSalesSessionEligible(uuidSchema.parse(salesSessionId), user.id)
+    const inventory = await catalogRepository().getSalesInventory(salesSessionId)
     return Response.json(inventory, {
       headers: { 'cache-control': 'private, no-store' },
     })

@@ -23,6 +23,8 @@ for (const route of routes) {
 
 test('keyboard skip link reaches main content', async ({ page }) => {
   await page.goto('/')
+  await expect(page.locator('#main-content')).toHaveCount(1)
+  await expect(page.locator('main')).toBeVisible()
   await page.keyboard.press('Tab')
   await expect(page.getByRole('link', { name: 'Lewati navigasi' })).toBeFocused()
   await page.keyboard.press('Enter')

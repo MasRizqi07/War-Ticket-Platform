@@ -40,7 +40,7 @@ const spaceMono = localFont({
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000'),
   title: 'WAR TICKET - Platform Tiket Konser Indonesia',
-  description: 'Platform tiket konser Indonesia paling kompetitif dengan ribuan penawaran terbaik',
+  description: 'Cari jadwal konser di Indonesia, bandingkan harga kategori tiket, dan lihat lokasi pertunjukan.',
   icons: {
     icon: [
       {
@@ -79,7 +79,7 @@ export default async function RootLayout({
             <div className="flex flex-1 flex-col">{children}</div>
             <SiteFooter />
           </div>
-          {process.env.NODE_ENV === 'production' && <Analytics />}
+          {process.env.VERCEL === '1' && <Analytics />}
         </AppProviders>
       </body>
     </html>

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 type LogLevel = 'debug' | 'info' | 'warn' | 'error'
 type LogContext = Readonly<Record<string, unknown>>
 
-const sensitiveKeyPattern = /authorization|cookie|email|nik|password|phone|secret|server.?key|token/i
+const sensitiveKeyPattern = /authorization|cookie|email|nik|password|phone|secret|server.?key|token|signature|api.?key|database.?url|redis.?url/i
 
 function sanitize(value: unknown, seen = new WeakSet<object>()): unknown {
   if (value === null || typeof value !== 'object') return value
@@ -34,7 +34,7 @@ export function createLogger(baseContext: LogContext = {}): Logger {
       timestamp: new Date().toISOString(),
       level,
       message,
-      ...sanitize({ ...baseContext, ...context }) as Record<string, unknown>,
+      ...sanitize({ ...baseContext, ...context }, new WeakSet([baseContext, context])) as Record<string, unknown>,
     }
     const line = JSON.stringify(record)
     if (level === 'error') console.error(line)

@@ -114,8 +114,14 @@ export class InventoryRepository {
       const sessions = await transaction<SalesSessionRow[]>`
         select tenant_id, event_id, hold_duration_seconds, max_tickets_per_order,
                service_fee_basis_points
-        from ticketing.sales_sessions
-        where id = ${command.salesSessionId}
+        from ticketing.sales_sessions session
+        where session.id = ${command.salesSessionId}
+          and exists (
+            select 1 from ticketing.events e
+            where e.id = session.event_id and e.tenant_id = session.tenant_id
+              and e.approval_status = 'PUBLISHED' and e.starts_at > now()
+            for share
+          )
           and status = 'OPEN'
           and sales_open_at <= now()
           and sales_close_at > now()
@@ -146,6 +152,9 @@ export class InventoryRepository {
             and pool.event_id = ${session.event_id}
             and pool.ticket_type_id = ${item.ticketTypeId}
             and type.inventory_mode = 'GENERAL_ADMISSION'
+            and type.event_id = pool.event_id
+            and (type.sale_start_at is null or type.sale_start_at <= now())
+            and (type.sale_end_at is null or type.sale_end_at > now())
           for update of pool
         `
         const row = rows[0]
@@ -178,6 +187,9 @@ export class InventoryRepository {
               and event_seat.event_id = ${session.event_id}
               and event_seat.id in ${transaction(seatIds)}
               and ticket_type.inventory_mode = 'ASSIGNED_SEAT'
+              and ticket_type.event_id = event_seat.event_id
+              and (ticket_type.sale_start_at is null or ticket_type.sale_start_at <= now())
+              and (ticket_type.sale_end_at is null or ticket_type.sale_end_at > now())
             order by event_seat.id
             for update of event_seat
           `

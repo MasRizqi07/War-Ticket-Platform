@@ -1,4 +1,5 @@
 import { apiErrorSchema } from '@war-ticket/contracts'
+import { isSupabaseConfigured } from '@/lib/supabase/config'
 
 export class ApiClientError extends Error {
   constructor(
@@ -13,6 +14,9 @@ export class ApiClientError extends Error {
 }
 
 export async function apiJson(input: RequestInfo | URL, init?: RequestInit): Promise<unknown> {
+  if (typeof input === 'string' && /^\/api\/(admin|organizer|me|elite|scanner)\//.test(input) && !isSupabaseConfigured()) {
+    throw new ApiClientError('Mode demo. Fitur ini memerlukan akun yang terhubung.', 503, 'SERVICE_UNAVAILABLE', false)
+  }
   const response = await fetch(input, {
     ...init,
     headers: {

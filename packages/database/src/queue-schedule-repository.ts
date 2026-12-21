@@ -52,6 +52,9 @@ export class QueueScheduleRepository {
              shuffle_commitment, shuffle_seed_ciphertext
       from ticketing.sales_sessions
       where status = 'DRAFT' and pre_queue_opens_at <= now()
+        and sales_close_at > now()
+        and exists (select 1 from ticketing.events e where e.id = sales_sessions.event_id
+          and e.tenant_id = sales_sessions.tenant_id and e.approval_status = 'PUBLISHED' and e.starts_at > now())
       order by pre_queue_opens_at
       limit ${limit}
     `

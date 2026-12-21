@@ -3,7 +3,8 @@ name: quality
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, 'chore/**', 'feat/**', 'fix/**']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -28,3 +29,12 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm verify
+      - run: pnpm infra:up
+      - run: pnpm verify:local
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm exec playwright test --retries=0
+        env:
+          WT_DEMO_TEST: '1'
+      - run: pnpm exec playwright test --config playwright.catalog.config.ts --output test-results/provider
+      - if: always()
+        run: pnpm infra:down

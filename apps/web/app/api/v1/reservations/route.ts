@@ -1,13 +1,16 @@
 import { createReservationRequestSchema } from '@war-ticket/contracts'
+import { enforceRateLimit } from '@/lib/serverless-ticketing/rate-limit'
 import { apiError, assertSameOrigin, parseJson, requireUser } from '@/lib/server/api'
-import { inventoryRepository, queueService } from '@/lib/server/runtime'
+import { catalogRepository, inventoryRepository, queueService } from '@/lib/server/runtime'
 
 export async function POST(request: Request): Promise<Response> {
   try {
     assertSameOrigin(request)
     const user = await requireUser()
     const input = await parseJson(request, createReservationRequestSchema)
+    await catalogRepository().assertSalesSessionEligible(input.salesSessionId, user.id)
     const queue = queueService()
+    await enforceRateLimit({ operation: 'reserve', eventId: input.salesSessionId, userId: user.id, request })
     const admission = queue.validateAdmissionToken({
       token: input.admissionToken,
       salesSessionId: input.salesSessionId,

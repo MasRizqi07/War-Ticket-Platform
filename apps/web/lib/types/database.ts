@@ -151,7 +151,8 @@ export type OrderRow = Database['public']['Tables']['orders']['Row']
 
 // Concert with tiers joined (used in most queries)
 export type ConcertWithTiers = ConcertRow & {
-  ticket_tiers: TierRow[]
+  on_sale?: boolean
+  ticket_tiers: (TierRow & { remaining?: number })[]
 }
 
 // Order with joined concert and tier details

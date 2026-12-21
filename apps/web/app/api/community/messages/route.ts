@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DomainError } from "@war-ticket/domain";
+import { postMessage, visibleMessages } from "@/lib/queries/engagement";
 import {
   apiError,
   assertSameOrigin,
@@ -24,8 +24,7 @@ export async function GET(request: Request): Promise<Response> {
     const query = querySchema.parse(
       Object.fromEntries(new URL(request.url).searchParams),
     );
-    const messages =
-      await database()<Array<{ id: number; body: string; created_at: Date; author: string }>>`select message.id, message.body, message.created_at, coalesce(profile.full_name, 'Member') as author from public.community_messages message left join public.profiles profile on profile.id = message.user_id where message.moderation_status = 'VISIBLE' and (${query.cursor ?? null}::bigint is null or message.id < ${query.cursor ?? null}) order by message.id desc limit 50`;
+    const messages = await visibleMessages(database(), query.cursor);
     return Response.json(
       {
         messages,
@@ -43,14 +42,7 @@ export async function POST(request: Request): Promise<Response> {
     const user = await requireUser();
     const input = await parseJson(request, createSchema);
     const body = input.body.replace(/\s+/g, " ");
-    const recent = await database()<
-      Array<{ count: number }>
-    >`select count(*)::integer count from public.community_messages where user_id = ${user.id} and created_at > now() - interval '1 minute'`;
-    if ((recent[0]?.count ?? 0) >= 5)
-      throw new DomainError("RATE_LIMITED", "Maximum five messages per minute");
-    const rows =
-      await database()`insert into public.community_messages (user_id, body) values (${user.id}, ${body}) returning id, body, created_at`;
-    return Response.json(rows[0], { status: 201 });
+    return Response.json(await postMessage(database(), user.id, body), { status: 201 });
   } catch (error) {
     return apiError(error, request);
   }

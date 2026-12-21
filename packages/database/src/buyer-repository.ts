@@ -32,7 +32,7 @@ interface BuyerTicketRow {
 export class BuyerRepository {
   constructor(private readonly sql: DatabaseClient) {}
 
-  async listTickets(userId: string): Promise<readonly BuyerTicket[]> {
+  async listTickets(userId: string, ticketId?: string): Promise<readonly BuyerTicket[]> {
     const rows = await this.sql<BuyerTicketRow[]>`
       select ticket.id, ticket.order_id, ticket.ticket_code, ticket.status,
              event.id as event_id, event.title as event_title, event.starts_at,
@@ -43,6 +43,7 @@ export class BuyerRepository {
       join ticketing.reservations reservation on reservation.tenant_id = orders.tenant_id and reservation.id = orders.reservation_id
       join ticketing.events event on event.tenant_id = reservation.tenant_id and event.id = reservation.event_id
       where ticket.owner_user_id = ${userId}
+        and (${ticketId ?? null}::uuid is null or ticket.id = ${ticketId ?? null})
       order by event.starts_at desc, ticket.sequence
     `
     return rows.map((row) => ({
@@ -61,8 +62,7 @@ export class BuyerRepository {
   }
 
   async getTicket(ticketId: string, userId: string): Promise<BuyerTicket> {
-    const tickets = await this.listTickets(userId)
-    const ticket = tickets.find((candidate) => candidate.id === ticketId)
+    const [ticket] = await this.listTickets(userId, ticketId)
     if (!ticket) throw new DomainError('NOT_FOUND', 'Ticket was not found')
     return ticket
   }
